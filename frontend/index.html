@@ -273,7 +273,7 @@
           </div>
 
           <!-- Upload Mode Toggle -->
-          <div class="inline-flex p-1 bg-[#F4F2EC] rounded-xl border border-[#D8DAD6] text-xs font-medium">
+          <div class="inline-flex flex-wrap p-1 bg-[#F4F2EC] rounded-xl border border-[#D8DAD6] text-xs font-medium">
             <button id="tabUploadBtn" type="button" class="px-3.5 py-1.5 rounded-lg bg-[#171B20] text-white shadow-sm transition-all flex items-center space-x-1.5">
               <i data-lucide="upload" class="w-3.5 h-3.5"></i>
               <span>File Upload</span>
@@ -281,6 +281,10 @@
             <button id="tabUrlBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-[#757E88] hover:text-[#171B20] transition-all flex items-center space-x-1.5">
               <i data-lucide="globe" class="w-3.5 h-3.5"></i>
               <span>URL Fetch</span>
+            </button>
+            <button id="tabCameraBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-[#757E88] hover:text-[#171B20] transition-all flex items-center space-x-1.5">
+              <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+              <span>Live Camera</span>
             </button>
           </div>
         </div>
@@ -336,6 +340,98 @@
               </button>
             </div>
           </div>
+        </div>
+
+        <!-- TAB 3: Live Camera Scanner -->
+        <div id="panelCamera" class="hidden space-y-3">
+          <!-- Viewfinder -->
+          <div class="relative w-full rounded-2xl overflow-hidden bg-[#171B20] border border-[#252B33] flex items-center justify-center min-h-[300px] sm:min-h-[360px] max-h-[480px] shadow-inner">
+            <!-- Reticle Corners -->
+            <div class="reticle-corner top-left"></div>
+            <div class="reticle-corner top-right"></div>
+            <div class="reticle-corner bottom-left"></div>
+            <div class="reticle-corner bottom-right"></div>
+
+            <!-- Live Status Badge -->
+            <div id="cameraStatusPill" class="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-[#171B20]/85 border border-[#303742] text-white text-[11px] font-mono inline-flex items-center space-x-2 backdrop-blur-sm">
+              <span id="cameraStatusDot" class="w-2 h-2 rounded-full bg-[#A8B5AE]"></span>
+              <span id="cameraStatusText">Camera Off</span>
+            </div>
+
+            <!-- Live Scan Line (visible when auto-scanning) -->
+            <div id="cameraScanLine" class="hidden camera-scan-line"></div>
+
+            <!-- Shutter Flash Overlay -->
+            <div id="cameraFlash" class="hidden absolute inset-0 bg-white pointer-events-none z-20"></div>
+
+            <!-- Video Element & Aligned Bounding Box Canvas -->
+            <div id="cameraVideoStage" class="hidden relative w-full h-full flex items-center justify-center">
+              <video id="cameraVideo" autoplay playsinline muted class="w-full max-h-[460px] object-contain block bg-black"></video>
+              <canvas id="cameraOverlayCanvas" class="absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+            </div>
+
+            <!-- Placeholder when Camera is Off -->
+            <div id="cameraPlaceholder" class="py-12 px-6 text-center space-y-3">
+              <div class="w-14 h-14 mx-auto rounded-2xl bg-[#1E232B] border border-[#303742] flex items-center justify-center text-[#F28B36]">
+                <i data-lucide="camera" class="w-7 h-7"></i>
+              </div>
+              <div class="space-y-1">
+                <p class="font-heading font-semibold text-sm text-white">Live Product Label Scanner</p>
+                <p class="text-xs text-[#A8B5AE] max-w-sm mx-auto">
+                  Start your camera and hold a packaged commodity label steady inside the frame. Auto-Scan reads text live using PP-OCRv4.
+                </p>
+              </div>
+              <button id="startCameraInlineBtn" type="button" class="inline-flex items-center space-x-2 px-5 py-2.5 rounded-full bg-[#F28B36] hover:bg-[#D9711C] text-[#171B20] text-xs font-bold shadow-sm transition-all">
+                <i data-lucide="video" class="w-3.5 h-3.5"></i>
+                <span>Start Camera</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Camera Controls Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-[#FCFBF9] border border-[#D8DAD6]">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="startCameraBtn" type="button" class="px-3.5 py-2 rounded-lg bg-[#171B20] hover:bg-[#252B33] text-white text-xs font-semibold transition-colors inline-flex items-center space-x-1.5">
+                <i data-lucide="video" class="w-3.5 h-3.5 text-[#F28B36]"></i>
+                <span>Start Camera</span>
+              </button>
+              <button id="stopCameraBtn" type="button" class="hidden px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors inline-flex items-center space-x-1.5">
+                <i data-lucide="video-off" class="w-3.5 h-3.5"></i>
+                <span>Stop</span>
+              </button>
+              <button id="switchCameraBtn" type="button" disabled class="px-3 py-2 rounded-lg bg-[#F4F2EC] hover:bg-[#EBE7DE] disabled:opacity-40 disabled:cursor-not-allowed text-[#171B20] border border-[#D8DAD6] text-xs font-medium transition-colors inline-flex items-center space-x-1.5" title="Switch Front / Rear Camera">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Flip</span>
+              </button>
+              <button id="mirrorCameraBtn" type="button" class="px-3 py-2 rounded-lg bg-[#F4F2EC] hover:bg-[#EBE7DE] text-[#171B20] border border-[#D8DAD6] text-xs font-medium transition-colors inline-flex items-center space-x-1.5" title="Mirror preview only (OCR always reads un-mirrored)">
+                <i data-lucide="flip-horizontal-2" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Mirror</span>
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="inline-flex items-center space-x-2 px-3 py-2 rounded-lg bg-[#F4F2EC] border border-[#D8DAD6] text-xs font-medium text-[#171B20] cursor-pointer select-none">
+                <input id="autoScanToggle" type="checkbox" checked class="accent-[#F28B36] w-3.5 h-3.5">
+                <span>Auto-Scan Live</span>
+              </label>
+              <button id="captureNowBtn" type="button" disabled class="px-4 py-2 rounded-lg bg-[#F28B36] hover:bg-[#D9711C] disabled:opacity-40 disabled:cursor-not-allowed text-[#171B20] text-xs font-bold shadow-sm transition-colors inline-flex items-center space-x-1.5">
+                <i data-lucide="aperture" class="w-3.5 h-3.5"></i>
+                <span>Capture & Inspect</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact Live Recognition Readout -->
+          <div id="cameraLiveReadout" class="hidden p-3 rounded-xl bg-[#F4F2EC] border border-[#D8DAD6] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center space-x-2.5 min-w-0">
+              <span id="cameraReadoutBadge" class="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-[#171B20] text-white flex-shrink-0">LIVE</span>
+              <span id="cameraReadoutText" class="text-[#171B20] font-medium truncate">Waiting for label text...</span>
+            </div>
+            <button id="cameraJumpResultsBtn" type="button" class="text-[#F28B36] hover:text-[#D9711C] font-semibold inline-flex items-center space-x-1 flex-shrink-0">
+              <span>View Full Report &darr;</span>
+            </button>
+          </div>
+          <canvas id="cameraCaptureCanvas" class="hidden"></canvas>
         </div>
 
         <!-- Action Button & Errors -->

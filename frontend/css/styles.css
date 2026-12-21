@@ -189,3 +189,35 @@ html {
 .radar-arcs {
   animation: pulse-slow 6s ease-in-out infinite;
 }
+
+/* Live Camera Viewfinder */
+.camera-mirrored {
+  transform: scaleX(-1);
+}
+
+@keyframes scan-sweep {
+  0% { top: 10%; opacity: 0; }
+  15% { opacity: 0.9; }
+  85% { opacity: 0.9; }
+  100% { top: 88%; opacity: 0; }
+}
+.camera-scan-line {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #F28B36, transparent);
+  box-shadow: 0 0 10px rgba(242, 139, 54, 0.8);
+  pointer-events: none;
+  animation: scan-sweep 2.6s ease-in-out infinite;
+  z-index: 12;
+}
+
+.camera-shutter-flash {
+  animation: shutter-flash 0.28s ease-out;
+}
+@keyframes shutter-flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+

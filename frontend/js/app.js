@@ -6,11 +6,19 @@ const API_BASE = "http://localhost:8088";
 // App State
 const state = {
   productType: "general", // "general" | "medicine"
-  inputMode: "upload",    // "upload" | "url"
+  inputMode: "upload",    // "upload" | "url" | "camera"
   selectedFiles: [],
   currentAnalysis: null,
   activeImageIndex: 0,
-  activeFilter: "all"
+  activeFilter: "all",
+  // Live Camera State
+  cameraStream: null,
+  cameraFacingMode: "environment",
+  cameraMirrored: false,
+  cameraScanning: false,
+  cameraAutoTimer: null,
+  lastCapturedBlob: null,
+  lastAutoHistorySig: null
 };
 
 // DOM References
@@ -19,8 +27,30 @@ const elements = {
   pillPharmaCat: document.getElementById('pillPharmaCat'),
   tabUploadBtn: document.getElementById('tabUploadBtn'),
   tabUrlBtn: document.getElementById('tabUrlBtn'),
+  tabCameraBtn: document.getElementById('tabCameraBtn'),
   panelUpload: document.getElementById('panelUpload'),
   panelUrl: document.getElementById('panelUrl'),
+  panelCamera: document.getElementById('panelCamera'),
+  cameraVideoStage: document.getElementById('cameraVideoStage'),
+  cameraVideo: document.getElementById('cameraVideo'),
+  cameraOverlayCanvas: document.getElementById('cameraOverlayCanvas'),
+  cameraCaptureCanvas: document.getElementById('cameraCaptureCanvas'),
+  cameraPlaceholder: document.getElementById('cameraPlaceholder'),
+  cameraStatusDot: document.getElementById('cameraStatusDot'),
+  cameraStatusText: document.getElementById('cameraStatusText'),
+  cameraScanLine: document.getElementById('cameraScanLine'),
+  cameraFlash: document.getElementById('cameraFlash'),
+  startCameraBtn: document.getElementById('startCameraBtn'),
+  startCameraInlineBtn: document.getElementById('startCameraInlineBtn'),
+  stopCameraBtn: document.getElementById('stopCameraBtn'),
+  switchCameraBtn: document.getElementById('switchCameraBtn'),
+  mirrorCameraBtn: document.getElementById('mirrorCameraBtn'),
+  autoScanToggle: document.getElementById('autoScanToggle'),
+  captureNowBtn: document.getElementById('captureNowBtn'),
+  cameraLiveReadout: document.getElementById('cameraLiveReadout'),
+  cameraReadoutBadge: document.getElementById('cameraReadoutBadge'),
+  cameraReadoutText: document.getElementById('cameraReadoutText'),
+  cameraJumpResultsBtn: document.getElementById('cameraJumpResultsBtn'),
   
   dropzone: document.getElementById('dropzone'),
   fileInput: document.getElementById('fileInput'),
@@ -106,9 +136,42 @@ function setupEventListeners() {
     elements.pillGeneralCat.className = "cursor-pointer px-3.5 py-1.5 rounded-lg transition-all text-[#757E88] hover:text-[#171B20]";
   });
 
-  // Mode Switcher (Upload vs URL)
+  // Mode Switcher (Upload vs URL vs Live Camera)
   elements.tabUploadBtn.addEventListener('click', () => switchInputTab('upload'));
   elements.tabUrlBtn.addEventListener('click', () => switchInputTab('url'));
+  if (elements.tabCameraBtn) {
+    elements.tabCameraBtn.addEventListener('click', () => switchInputTab('camera'));
+  }
+
+  // Live Camera Controls
+  if (elements.startCameraBtn) {
+    elements.startCameraBtn.addEventListener('click', startCamera);
+  }
+  if (elements.startCameraInlineBtn) {
+    elements.startCameraInlineBtn.addEventListener('click', startCamera);
+  }
+  if (elements.stopCameraBtn) {
+    elements.stopCameraBtn.addEventListener('click', stopCamera);
+  }
+  if (elements.switchCameraBtn) {
+    elements.switchCameraBtn.addEventListener('click', switchCamera);
+  }
+  if (elements.mirrorCameraBtn) {
+    elements.mirrorCameraBtn.addEventListener('click', toggleCameraMirror);
+  }
+  if (elements.autoScanToggle) {
+    elements.autoScanToggle.addEventListener('change', onAutoScanToggle);
+  }
+  if (elements.captureNowBtn) {
+    elements.captureNowBtn.addEventListener('click', () => captureFrameAndAnalyze({ manual: true }));
+  }
+  if (elements.cameraJumpResultsBtn) {
+    elements.cameraJumpResultsBtn.addEventListener('click', () => {
+      elements.resultsSection.scrollIntoView({ behavior: 'smooth' });
+    });
+  }
+
+  window.addEventListener('beforeunload', stopCamera);
 
   // Drag & Drop
   elements.dropzone.addEventListener('click', () => elements.fileInput.click());
@@ -182,16 +245,23 @@ function switchInputTab(mode) {
   state.inputMode = mode;
   hideError();
 
-  if (mode === 'upload') {
-    elements.tabUploadBtn.className = "px-3.5 py-1.5 rounded-lg bg-[#171B20] text-white shadow-sm transition-all flex items-center space-x-1.5";
-    elements.tabUrlBtn.className = "px-3.5 py-1.5 rounded-lg text-[#757E88] hover:text-[#171B20] transition-all flex items-center space-x-1.5";
-    elements.panelUpload.classList.remove('hidden');
-    elements.panelUrl.classList.add('hidden');
-  } else {
-    elements.tabUrlBtn.className = "px-3.5 py-1.5 rounded-lg bg-[#171B20] text-white shadow-sm transition-all flex items-center space-x-1.5";
-    elements.tabUploadBtn.className = "px-3.5 py-1.5 rounded-lg text-[#757E88] hover:text-[#171B20] transition-all flex items-center space-x-1.5";
-    elements.panelUrl.classList.remove('hidden');
-    elements.panelUpload.classList.add('hidden');
+  const activeCls = "px-3.5 py-1.5 rounded-lg bg-[#171B20] text-white shadow-sm transition-all flex items-center space-x-1.5";
+  const inactiveCls = "px-3.5 py-1.5 rounded-lg text-[#757E88] hover:text-[#171B20] transition-all flex items-center space-x-1.5";
+
+  elements.tabUploadBtn.className = mode === 'upload' ? activeCls : inactiveCls;
+  elements.tabUrlBtn.className = mode === 'url' ? activeCls : inactiveCls;
+  if (elements.tabCameraBtn) {
+    elements.tabCameraBtn.className = mode === 'camera' ? activeCls : inactiveCls;
+  }
+
+  elements.panelUpload.classList.toggle('hidden', mode !== 'upload');
+  elements.panelUrl.classList.toggle('hidden', mode !== 'url');
+  if (elements.panelCamera) {
+    elements.panelCamera.classList.toggle('hidden', mode !== 'camera');
+  }
+
+  if (mode !== 'camera') {
+    stopCamera();
   }
   if (window.lucide) lucide.createIcons();
 }
@@ -296,6 +366,11 @@ function hideError() {
 async function executeAnalysis() {
   hideError();
 
+  if (state.inputMode === 'camera') {
+    await captureFrameAndAnalyze({ manual: true });
+    return;
+  }
+
   if (state.inputMode === 'upload' && state.selectedFiles.length === 0) {
     showError("Missing File Input", "Please select or drop at least one packaging label image or PDF.");
     return;
@@ -368,7 +443,8 @@ async function executeAnalysis() {
 }
 
 // Render Results
-function renderAnalysisResults() {
+function renderAnalysisResults(options = {}) {
+  const shouldScroll = options.autoScroll !== false;
   const data = state.currentAnalysis;
   if (!data) return;
 
@@ -479,9 +555,11 @@ function renderAnalysisResults() {
   elements.resultsSection.classList.remove('hidden');
   if (window.lucide) lucide.createIcons();
 
-  setTimeout(() => {
-    elements.resultsSection.scrollIntoView({ behavior: 'smooth' });
-  }, 100);
+  if (shouldScroll) {
+    setTimeout(() => {
+      elements.resultsSection.scrollIntoView({ behavior: 'smooth' });
+    }, 100);
+  }
 }
 
 function renderImageTabs() {
@@ -861,3 +939,418 @@ function downloadJsonReport() {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+// =========================================================================
+// LIVE CAMERA SCANNER MODULE (Uses existing /api/analyze/upload endpoint)
+// =========================================================================
+function setCameraStatus(label, colorHex = '#A8B5AE', pulse = false) {
+  if (elements.cameraStatusText) {
+    elements.cameraStatusText.textContent = label;
+  }
+  if (elements.cameraStatusDot) {
+    elements.cameraStatusDot.style.backgroundColor = colorHex;
+    elements.cameraStatusDot.classList.toggle('animate-pulse', pulse);
+  }
+}
+
+function clearCameraOverlay() {
+  const canvas = elements.cameraOverlayCanvas;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function syncCameraOverlaySize() {
+  const video = elements.cameraVideo;
+  const canvas = elements.cameraOverlayCanvas;
+  if (!video || !canvas) return;
+  const rect = video.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    canvas.width = Math.round(rect.width);
+    canvas.height = Math.round(rect.height);
+  }
+}
+
+function drawCameraOverlay(analysisData) {
+  const video = elements.cameraVideo;
+  const canvas = elements.cameraOverlayCanvas;
+  if (!video || !canvas || !analysisData) return;
+
+  syncCameraOverlaySize();
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!cw || !ch || !vw || !vh) return;
+
+  // Compute exact object-contain content rectangle inside canvas
+  const videoAspect = vw / vh;
+  const boxAspect = cw / ch;
+  let drawW, drawH, offsetX, offsetY;
+  if (videoAspect > boxAspect) {
+    drawW = cw;
+    drawH = cw / videoAspect;
+    offsetX = 0;
+    offsetY = (ch - drawH) / 2;
+  } else {
+    drawH = ch;
+    drawW = ch * videoAspect;
+    offsetX = (cw - drawW) / 2;
+    offsetY = 0;
+  }
+
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, cw, ch);
+
+  const mapRect = (bbox) => {
+    let x = offsetX + bbox.x * drawW;
+    const y = offsetY + bbox.y * drawH;
+    const w = bbox.width * drawW;
+    const h = bbox.height * drawH;
+    if (state.cameraMirrored) {
+      x = offsetX + drawW - (bbox.x * drawW + w);
+    }
+    return { x, y, w, h };
+  };
+
+  // 1. Subtle OCR text block outlines
+  const imgMeta = (analysisData.processed_images || [])[0];
+  const ocrBlocks = (imgMeta && imgMeta.ocr_blocks) || [];
+  ocrBlocks.forEach(block => {
+    if (!block.bbox_norm) return;
+    const r = mapRect(block.bbox_norm);
+    ctx.strokeStyle = block.is_low_confidence ? 'rgba(217, 119, 6, 0.7)' : 'rgba(242, 139, 54, 0.45)';
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  });
+
+  // 2. Highlighted Legal Metrology field boxes with compact label tags
+  const fields = (analysisData.compliance_report && analysisData.compliance_report.fields) || [];
+  fields.forEach(field => {
+    if (!field.bounding_box || !field.extracted_value) return;
+    const r = mapRect(field.bounding_box);
+    const isWarn = field.status === 'WARNING' || field.status === 'UNREADABLE';
+    const stroke = isWarn ? '#F59E0B' : '#16A34A';
+    const fill = isWarn ? 'rgba(245, 158, 11, 0.16)' : 'rgba(22, 163, 74, 0.18)';
+
+    ctx.fillStyle = fill;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+
+    const tag = field.field_name.length > 22 ? field.field_name.slice(0, 20) + '…' : field.field_name;
+    ctx.font = '600 11px "IBM Plex Mono", monospace';
+    const textW = ctx.measureText(tag).width;
+    const tagH = 18;
+    const tagY = Math.max(offsetY + 2, r.y - tagH - 2);
+    const tagX = Math.min(offsetX + drawW - textW - 10, Math.max(offsetX + 2, r.x));
+    ctx.fillStyle = stroke;
+    ctx.fillRect(tagX, tagY, textW + 10, tagH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(tag, tagX + 5, tagY + 12.5);
+  });
+}
+
+async function startCamera() {
+  hideError();
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError(
+      "Camera Unavailable",
+      "Your browser does not support camera access here. Please open LabelLens on http://localhost:5188 (or HTTPS) using Chrome, Edge, or Firefox."
+    );
+    setCameraStatus("Unsupported", "#DC2626", false);
+    return;
+  }
+
+  stopCamera();
+  setCameraStatus("Starting...", "#F28B36", true);
+
+  let stream = null;
+  const attempts = [
+    { video: { facingMode: { ideal: state.cameraFacingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+    { video: { facingMode: state.cameraFacingMode }, audio: false },
+    { video: true, audio: false }
+  ];
+
+  let lastErr = null;
+  for (const constraints of attempts) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!stream) {
+    const errName = lastErr && lastErr.name;
+    let msg = "Could not access the camera. Please check browser permissions.";
+    if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+      msg = "Camera permission was denied. Allow camera access in your browser address bar and try again.";
+    } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+      msg = "No camera device was detected on this system.";
+    } else if (errName === "NotReadableError" || errName === "TrackStartError") {
+      msg = "The camera is currently in use by another app. Close it and try again.";
+    }
+    showError("Camera Error", msg);
+    setCameraStatus("Error", "#DC2626", false);
+    return;
+  }
+
+  state.cameraStream = stream;
+  elements.cameraVideo.srcObject = stream;
+  elements.cameraVideo.classList.toggle('camera-mirrored', state.cameraMirrored);
+
+  await elements.cameraVideo.play().catch(() => {});
+  syncCameraOverlaySize();
+
+  // Update UI for active live feed
+  elements.cameraPlaceholder.classList.add('hidden');
+  elements.cameraVideoStage.classList.remove('hidden');
+  elements.startCameraBtn.classList.add('hidden');
+  elements.stopCameraBtn.classList.remove('hidden');
+  elements.captureNowBtn.disabled = false;
+  elements.cameraLiveReadout.classList.remove('hidden');
+  elements.cameraReadoutBadge.textContent = "LIVE";
+  elements.cameraReadoutBadge.className = "px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-[#171B20] text-white flex-shrink-0";
+  elements.cameraReadoutText.textContent = "Hold a product label steady inside the frame...";
+
+  // Enable Flip button if multiple cameras are available
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoInputs = devices.filter(d => d.kind === 'videoinput');
+    elements.switchCameraBtn.disabled = videoInputs.length < 2;
+  } catch (e) {
+    elements.switchCameraBtn.disabled = true;
+  }
+
+  setCameraStatus("Live • Ready", "#16A34A", true);
+  if (window.lucide) lucide.createIcons();
+
+  // Start Auto-Scan loop if enabled
+  if (elements.autoScanToggle && elements.autoScanToggle.checked) {
+    scheduleNextAutoScan(900);
+  }
+}
+
+function stopCamera() {
+  clearAutoScanTimer();
+
+  if (state.cameraStream) {
+    state.cameraStream.getTracks().forEach(track => {
+      try { track.stop(); } catch (e) {}
+    });
+    state.cameraStream = null;
+  }
+
+  if (elements.cameraVideo) {
+    elements.cameraVideo.srcObject = null;
+  }
+  clearCameraOverlay();
+
+  if (elements.cameraScanLine) elements.cameraScanLine.classList.add('hidden');
+  if (elements.cameraVideoStage) elements.cameraVideoStage.classList.add('hidden');
+  if (elements.cameraPlaceholder) elements.cameraPlaceholder.classList.remove('hidden');
+  if (elements.startCameraBtn) elements.startCameraBtn.classList.remove('hidden');
+  if (elements.stopCameraBtn) elements.stopCameraBtn.classList.add('hidden');
+  if (elements.captureNowBtn) elements.captureNowBtn.disabled = true;
+  if (elements.switchCameraBtn) elements.switchCameraBtn.disabled = true;
+
+  setCameraStatus("Camera Off", "#A8B5AE", false);
+}
+
+async function switchCamera() {
+  state.cameraFacingMode = state.cameraFacingMode === "environment" ? "user" : "environment";
+  await startCamera();
+}
+
+function toggleCameraMirror() {
+  state.cameraMirrored = !state.cameraMirrored;
+  if (elements.cameraVideo) {
+    elements.cameraVideo.classList.toggle('camera-mirrored', state.cameraMirrored);
+  }
+  if (elements.mirrorCameraBtn) {
+    elements.mirrorCameraBtn.classList.toggle('border-[#F28B36]', state.cameraMirrored);
+    elements.mirrorCameraBtn.classList.toggle('text-[#F28B36]', state.cameraMirrored);
+  }
+  if (state.currentAnalysis && state.cameraStream) {
+    drawCameraOverlay(state.currentAnalysis);
+  }
+}
+
+function clearAutoScanTimer() {
+  if (state.cameraAutoTimer) {
+    clearTimeout(state.cameraAutoTimer);
+    state.cameraAutoTimer = null;
+  }
+}
+
+function scheduleNextAutoScan(delayMs = 2500) {
+  clearAutoScanTimer();
+  if (!state.cameraStream || state.inputMode !== 'camera') return;
+  if (!elements.autoScanToggle || !elements.autoScanToggle.checked) return;
+
+  if (elements.cameraScanLine) elements.cameraScanLine.classList.remove('hidden');
+
+  state.cameraAutoTimer = setTimeout(async () => {
+    if (!state.cameraStream || state.inputMode !== 'camera') return;
+    if (!elements.autoScanToggle || !elements.autoScanToggle.checked) return;
+    await captureFrameAndAnalyze({ manual: false });
+    scheduleNextAutoScan(2500);
+  }, delayMs);
+}
+
+function onAutoScanToggle() {
+  if (elements.autoScanToggle.checked && state.cameraStream) {
+    setCameraStatus("Auto-Scanning...", "#F28B36", true);
+    scheduleNextAutoScan(600);
+  } else {
+    clearAutoScanTimer();
+    if (elements.cameraScanLine) elements.cameraScanLine.classList.add('hidden');
+    if (state.cameraStream) {
+      setCameraStatus("Live • Manual", "#16A34A", false);
+    }
+  }
+}
+
+function captureVideoFrameBlob() {
+  return new Promise((resolve) => {
+    const video = elements.cameraVideo;
+    const canvas = elements.cameraCaptureCanvas;
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) {
+      resolve(null);
+      return;
+    }
+
+    // Always capture the raw, un-mirrored frame at full stream resolution for crisp OCR
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92);
+  });
+}
+
+function triggerShutterFlash() {
+  const flash = elements.cameraFlash;
+  if (!flash) return;
+  flash.classList.remove('hidden', 'camera-shutter-flash');
+  void flash.offsetWidth;
+  flash.classList.add('camera-shutter-flash');
+  setTimeout(() => flash.classList.add('hidden'), 300);
+}
+
+async function captureFrameAndAnalyze({ manual = true } = {}) {
+  if (state.cameraScanning) return;
+
+  let blob = null;
+  if (state.cameraStream && elements.cameraVideo && elements.cameraVideo.videoWidth > 0) {
+    blob = await captureVideoFrameBlob();
+    if (blob) {
+      state.lastCapturedBlob = blob;
+    }
+  } else if (manual && state.lastCapturedBlob) {
+    blob = state.lastCapturedBlob;
+  }
+
+  if (!blob) {
+    if (manual) {
+      showError("Camera Not Active", "Please click 'Start Camera' first, then show a product label to scan.");
+    }
+    return;
+  }
+
+  state.cameraScanning = true;
+  if (manual) {
+    hideError();
+    triggerShutterFlash();
+    elements.loadingSection.classList.remove('hidden');
+    elements.runAnalysisBtn.disabled = true;
+    elements.captureNowBtn.disabled = true;
+    elements.runBtnLabel.innerHTML = `<span>Analyzing Captured Label...</span>`;
+    setCameraStatus("Analyzing...", "#F28B36", true);
+  } else {
+    setCameraStatus("Scanning...", "#F28B36", true);
+  }
+
+  try {
+    const formData = new FormData();
+    formData.append('product_type', state.productType);
+    formData.append('files', blob, 'camera_capture.jpg');
+
+    const res = await fetch(`${API_BASE}/api/analyze/upload`, {
+      method: 'POST',
+      body: formData
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || `Server returned HTTP ${res.status}`);
+    }
+
+    const responseData = await res.json();
+    const imgMeta = (responseData.processed_images || [])[0];
+    const blocksCount = imgMeta ? (imgMeta.blocks_count || 0) : 0;
+    const fields = (responseData.compliance_report && responseData.compliance_report.fields) || [];
+    const foundFieldsCount = fields.filter(f => f.extracted_value).length;
+    const score = responseData.compliance_report ? responseData.compliance_report.compliance_percentage : 0;
+    const status = responseData.compliance_report ? responseData.compliance_report.overall_status : 'UNKNOWN';
+
+    const hasMeaningfulLabel = blocksCount >= 2 || foundFieldsCount >= 1;
+
+    if (state.cameraStream) {
+      drawCameraOverlay(responseData);
+    }
+
+    if (manual || hasMeaningfulLabel) {
+      state.currentAnalysis = responseData;
+      state.activeImageIndex = 0;
+      renderAnalysisResults({ autoScroll: manual });
+
+      const sig = `${status}:${score}:${fields.map(f => f.extracted_value || '').join('|')}`;
+      if (manual || sig !== state.lastAutoHistorySig) {
+        addHistoryRecord(responseData);
+        state.lastAutoHistorySig = sig;
+      }
+
+      elements.cameraLiveReadout.classList.remove('hidden');
+      elements.cameraReadoutBadge.textContent = `${score}%`;
+      elements.cameraReadoutBadge.className = `px-2 py-0.5 rounded font-mono text-[10px] font-bold flex-shrink-0 ${
+        status === 'COMPLIANT'
+          ? 'bg-[#16A34A] text-white'
+          : status === 'PARTIALLY_COMPLIANT'
+            ? 'bg-[#F28B36] text-[#171B20]'
+            : 'bg-[#DC2626] text-white'
+      }`;
+      elements.cameraReadoutText.textContent = `Detected ${blocksCount} text block(s), ${foundFieldsCount} field(s) — ${status.replace(/_/g, ' ')}`;
+      setCameraStatus(`Detected (${foundFieldsCount} fields)`, "#16A34A", false);
+    } else {
+      elements.cameraReadoutBadge.textContent = "LIVE";
+      elements.cameraReadoutBadge.className = "px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-[#171B20] text-white flex-shrink-0";
+      elements.cameraReadoutText.textContent = "No readable label detected yet — move closer or hold steady.";
+      setCameraStatus("Searching label...", "#F28B36", true);
+    }
+  } catch (err) {
+    if (manual) {
+      showError("Verification Failed", err.message || "Could not analyze the captured camera frame.");
+    } else {
+      setCameraStatus("Backend offline?", "#DC2626", false);
+      elements.cameraReadoutText.textContent = "Cannot reach OCR backend on :8088.";
+    }
+  } finally {
+    state.cameraScanning = false;
+    if (manual) {
+      elements.loadingSection.classList.add('hidden');
+      elements.runAnalysisBtn.disabled = false;
+      if (state.cameraStream) {
+        elements.captureNowBtn.disabled = false;
+      }
+      elements.runBtnLabel.textContent = "Run Legal Metrology Verification";
+      if (window.lucide) lucide.createIcons();
+    }
+  }
+}
+
